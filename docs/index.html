@@ -8,7 +8,7 @@
 </head>
 <body>
 <header>
-  <h1>C-Through <small>lexer · LL(1) parser · SDT</small></h1>
+  <h1>C-Through <small>LL(1) compiler · stack VM</small></h1>
   <p class="sub">UNAM FI · Compilers, Group 5 · Team 03 &nbsp;|&nbsp; <span id="status">Loading WebAssembly…</span></p>
 </header>
 
@@ -26,14 +26,34 @@
         placeholder="Write C code here, paste it, or drop a .c file on this box."></textarea>
     </div>
     <div class="toolbar">
-      <button id="run" disabled>Compile</button>
+      <button id="execute" disabled>Compile &amp; run</button>
+      <button id="run" class="secondary" disabled>Analyze</button>
       <button id="clear" class="secondary">Clear</button>
-      <span class="hint">Ctrl + Enter also compiles.</span>
+      <span class="hint">Ctrl + Enter analyzes the source.</span>
     </div>
   </section>
 
+  <section id="execution" aria-labelledby="execution-title">
+    <h2 id="execution-title">2. Bytecode, linking &amp; execution</h2>
+    <div class="stages">
+      <div class="stage" id="stage-codegen"><b>Bytecode generation</b><span>Waiting</span></div>
+      <div class="stage" id="stage-link"><b>Linker</b><span>Waiting</span></div>
+      <div class="stage" id="stage-vm"><b>Stack VM</b><span>Waiting</span></div>
+    </div>
+    <p id="execution-status" role="status">Loading the compiler…</p>
+    <button id="retry-compiler" class="small secondary" hidden>Retry loading compiler</button>
+    <div id="output-panel" hidden>
+      <b>Program output</b>
+      <pre id="program-output" aria-label="Program output"></pre>
+    </div>
+    <details id="image-details" hidden>
+      <summary>Linked bytecode</summary>
+      <pre id="program-image"></pre>
+    </details>
+  </section>
+
   <section id="result" hidden>
-    <h2>Result</h2>
+    <h2>Analysis result</h2>
     <div class="stages">
       <div class="stage" id="stage-lexer"><b>Lexer</b><span>-</span></div>
       <div class="stage" id="stage-parser"><b>Parser</b><span>-</span></div>
@@ -44,7 +64,7 @@
   </section>
 
   <section id="lexical" hidden>
-    <h2>2. Lexical analysis</h2>
+    <h2>3. Lexical analysis</h2>
     <div class="two-cols">
       <div class="scroll tokens">
         <table id="token-table">
@@ -66,7 +86,7 @@
   </section>
 
   <section id="syntax" hidden>
-    <h2>3. Syntax analysis: parse tree</h2>
+    <h2>4. Syntax analysis: parse tree</h2>
     <div class="toolbar">
       <label><input type="checkbox" id="compact" checked> Compact tree (hide ε branches)</label>
       <button class="small secondary" id="zoom-out" title="Zoom out">−</button>
@@ -90,7 +110,7 @@
   </section>
 
   <section id="semantic" hidden>
-    <h2>4. Semantic analysis: symbol table</h2>
+    <h2>5. Semantic analysis: symbol table</h2>
     <p class="note">Every name that the SDT declared, with the scope where it lived. Inner scopes
       (functions, blocks, <code>for</code>) are indented.</p>
     <div class="scroll">
@@ -102,7 +122,7 @@
   </section>
 
   <section id="grammar">
-    <h2>5. Grammar, FIRST / FOLLOW and LL(1) table</h2>
+    <h2>6. Grammar, FIRST / FOLLOW and LL(1) table</h2>
     <p class="note">These do not depend on the input: the program computes them from the grammar when it starts.</p>
     <details>
       <summary>Productions</summary>

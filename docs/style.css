@@ -82,7 +82,8 @@ select { padding: 3px; }
 .stage.warn { border-color: #e0a100; background: #fff8e1; }
 .stage.skip { border-color: #999; background: #f3f3f3; color: #777; }
 
-#summary { margin: 10px 0 4px; padding: 8px; background: #222; color: #eee; }
+#execution pre { max-height: 360px; overflow: auto; padding: 8px; background: #f6f6f6; }
+#summary, #execution #program-output { margin: 10px 0 4px; padding: 8px; background: #222; color: #eee; }
 
 #messages { list-style: none; padding: 0; margin: 0; }
 #messages li { margin: 6px 0; padding: 6px 10px; border-left: 4px solid #999; background: #fff; }

@@ -1,4 +1,4 @@
-// Interfaz web. Toda la logica del compilador vive en C++ (compiler.wasm);
+// Interfaz web. compiler.js incluye el compilador C++ en WebAssembly;
 // aqui solo se dibuja lo que regresa en JSON.
 //
 // Cada fase avisa su resultado con un evento sobre document:
@@ -14,6 +14,7 @@
 
   var compiler = null;   // modulo de WebAssembly
   var last = null;       // ultimo resultado (JSON ya convertido)
+  var lastSource = '';   // fuente de ese resultado (para pedir el arbol completo)
   var zoom = 1;
   var renderCount = 0;
   var traceDrawn = false;
@@ -93,16 +94,59 @@
 
   // ---------------------------------------------------------------- analisis
 
-  function run() {
+  function drawExecution(execution, idleMessage) {
+    var status = execution && execution.status;
+    // RunResult reports 7 for emission, 5 for linking and 4 for execution.
+    // A frontend error stops all three backend stages.
+    var failedStage = { 7: 0, 5: 1, 4: 2 }[status];
+    var completed = status === 0 ? 3 : (failedStage === undefined ? 0 : failedStage);
+    var labels = ['Generated', 'Linked', 'Finished'];
+    ['stage-codegen', 'stage-link', 'stage-vm'].forEach(function (id, i) {
+      if (i < completed) setStage(id, 'ok', labels[i]);
+      else if (i === failedStage) setStage(id, 'bad', 'Failed');
+      else setStage(id, 'skip', execution ? 'Not run' : 'Waiting');
+    });
+
+    var message = idleMessage;
+    if (execution) {
+      message = execution.diagnostic || 'Program finished. main returned ' + execution.mainReturn + '.';
+      if (status === 0 && !execution.output) message += ' The program produced no output.';
+    }
+    $('execution-status').textContent = message;
+    $('program-output').textContent = execution ? execution.output : '';
+    $('output-panel').hidden = !execution || !execution.output;
+    $('program-image').textContent = execution ? execution.image : '';
+    $('image-details').hidden = !execution || !execution.image;
+  }
+
+  // Un compiler.js reciente omite el arbol completo del JSON (es lo mas
+  // pesado) y lo entrega aparte con fullTree(); con uno anterior se usa
+  // run()/analyze(), que lo incluyen siempre.
+  function compile(source, execute) {
+    if (compiler.runCompact) {
+      return execute ? compiler.runCompact(source) : compiler.analyzeCompact(source);
+    }
+    return execute ? compiler.run(source) : compiler.analyze(source);
+  }
+
+  function run(execute) {
     if (!compiler) return;
     var result;
+    var source = normalize($('source').value);
     try {
-      result = JSON.parse(compiler.analyze(normalize($('source').value)));
+      result = JSON.parse(compile(source, execute === true));
     } catch (err) {
+      drawExecution(null, 'The compiler could not process this source.');
       toast('bad', 'Internal error: ' + err);
+      // Si fallo el modulo (un trap de WebAssembly, falta de memoria) su
+      // memoria puede quedar inconsistente: se crea uno nuevo para el siguiente
+      // intento. Un SyntaxError solo indica un JSON mal formado.
+      if (!(err instanceof SyntaxError)) restartCompiler();
       return;
     }
     last = result;
+    lastSource = source;
+    drawExecution(result.execution, 'Choose Compile & run to execute this source.');
     clear($('toasts')); // los avisos viejos ya no aplican
     emit('analysis:done', result);
   }
@@ -148,7 +192,7 @@
 
   on('sdt:ok', function (r) {
     setStage('stage-sdt', r.sdt.warnings.length ? 'warn' : 'ok', 'SDT Verified!');
-    toast('ok', 'Parsing Success! and SDT Verified!');
+    if (!r.execution) toast('ok', 'Parsing Success! and SDT Verified!');
   });
 
   on('sdt:error', function (r) {
@@ -237,7 +281,16 @@
 
   function currentDiagram() {
     if (!last) return '';
-    return $('compact').checked ? last.tree.compact : last.tree.full;
+    if ($('compact').checked) return last.tree.compact;
+    if (last.tree.full == null) {
+      try {
+        last.tree.full = compiler.fullTree(lastSource);
+      } catch (err) {
+        restartCompiler();
+        return last.tree.compact;
+      }
+    }
+    return last.tree.full;
   }
 
   function treeSize(svg) {
@@ -436,12 +489,17 @@
   // ---------------------------------------------------------------- arranque
 
   $('file').addEventListener('change', function () { loadFile($('file').files[0]); });
-  $('run').addEventListener('click', run);
+  $('run').addEventListener('click', function () { run(false); });
+  $('execute').addEventListener('click', function () { run(true); });
+  $('source').addEventListener('input', function () {
+    if (compiler) drawExecution(null, 'Source changed. Choose Compile & run to see the new result.');
+  });
   $('clear').addEventListener('click', function () {
     $('source').value = '';
     $('file').value = '';
     $('example-select').value = '';
     ['result', 'lexical', 'syntax', 'semantic'].forEach(function (id) { $(id).hidden = true; });
+    if (compiler) drawExecution(null, 'Enter a program or load an example to compile and run.');
     last = null;
   });
   $('source').addEventListener('keydown', function (e) {
@@ -484,21 +542,51 @@
   });
 
   drawSamples();
-  $('source').value = EXAMPLES[1].code;
+  $('source').value = EXAMPLES[0].code;
+  $('example-select').value = '0';
 
-  if (typeof createCompilerModule !== 'function') {
-    $('status').textContent = 'compiler.js was not found. Build it with wasm/build_wasm.sh.';
-    return;
+  function restartCompiler() {
+    compiler = null;
+    $('run').disabled = true;
+    $('execute').disabled = true;
+    createCompilerModule().then(function (module) {
+      compiler = module;
+      $('run').disabled = false;
+      $('execute').disabled = false;
+      $('status').textContent = 'Ready (the compiler was restarted after an internal error).';
+    }).catch(function (err) {
+      $('status').textContent = 'Compiler unavailable.';
+      drawExecution(null, 'Could not restart WebAssembly: ' + err);
+      $('retry-compiler').hidden = false;
+    });
   }
 
-  createCompilerModule().then(function (module) {
-    compiler = module;
-    drawGrammar(JSON.parse(compiler.grammar()));
-    $('run').disabled = false;
-    $('status').textContent = 'Ready.';
-    emit('compiler:ready', null);
-    run();
-  }).catch(function (err) {
-    $('status').textContent = 'Error loading WebAssembly: ' + err;
-  });
+  async function startCompiler() {
+    $('retry-compiler').hidden = true;
+    $('status').textContent = 'Loading WebAssembly…';
+    drawExecution(null, 'Loading the compiler…');
+    if (typeof createCompilerModule !== 'function') {
+      $('status').textContent = 'Compiler unavailable.';
+      drawExecution(null, 'Keep compiler.js in the same folder as index.html, then reload the page.');
+      return;
+    }
+    try {
+      var module = await createCompilerModule();
+      drawGrammar(JSON.parse(module.grammar()));
+      compiler = module;
+      $('run').disabled = false;
+      $('execute').disabled = false;
+      $('status').textContent = 'Ready.';
+      emit('compiler:ready', null);
+      // Demonstrate the bundled example. User files and edits run on request.
+      run($('source').value === EXAMPLES[0].code);
+    } catch (err) {
+      $('status').textContent = 'Compiler unavailable.';
+      drawExecution(null, 'Could not start WebAssembly: ' + err);
+      $('retry-compiler').hidden = false;
+    }
+  }
+
+  $('retry-compiler').addEventListener('click', startCompiler);
+  startCompiler();
 })();

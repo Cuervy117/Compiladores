@@ -1,6 +1,22 @@
 // Programas de prueba que aparecen en la pagina (salen de examples/ del proyecto)
 var EXAMPLES = [
   {
+    file: "01_incrementa.c",
+    name: "Increment a function argument",
+    description: "An assignment expression returns its value to main.",
+    kind: "ok",
+    expected: "5",
+    code: "int incrementa(int a) {\n    return a = a + 1;\n}\n\nint main() {\n    printf(\"%d\\n\", incrementa(4));\n    return 0;\n}\n"
+  },
+  {
+    file: "02_control.c",
+    name: "Branch inside a loop",
+    description: "A while loop visits both branches and accumulates their results.",
+    kind: "ok",
+    expected: "total=22",
+    code: "int main() {\n    int i = 0;\n    int total = 0;\n    while (i < 4) {\n        if (i < 2) {\n            total = total + 1;\n        } else {\n            total = total + 10;\n        }\n        i = i + 1;\n    }\n    printf(\"total=%d\\n\", total);\n    return 0;\n}\n"
+  },
+  {
     file: "01_declaration.c",
     name: "The example from the assignment",
     description: "One declaration with an initializer.",
