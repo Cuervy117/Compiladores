@@ -485,11 +485,16 @@ Type Semantic::binary(const Node* n) {
     return binaryTail(n->child(1), left);
 }
 
+// La cola es recursiva por la derecha (a + b + c + ...). Se evalúa con un
+// ciclo para que una expresión larga no consuma un marco por operador.
 Type Semantic::binaryTail(const Node* tail, Type inherited) {
-    if (tail->derivesEmpty()) return inherited;
-    const std::string op = textOf(tail->child(0));
-    const Type right = binary(tail->child(1));
-    return binaryTail(tail->child(2), operation(op, inherited, right, tail->line));
+    while (!tail->derivesEmpty()) {
+        const std::string op = textOf(tail->child(0));
+        const Type right = binary(tail->child(1));
+        inherited = operation(op, inherited, right, tail->line); // XTail1.inh
+        tail = tail->child(2);
+    }
+    return inherited; // XTail.syn
 }
 
 Type Semantic::operation(const std::string& op, Type a, Type b, int line) {

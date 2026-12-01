@@ -5,6 +5,16 @@
 
 #include "Grammar.hpp"
 
+Node::~Node() {
+    std::vector<std::unique_ptr<Node>> pending = std::move(children);
+    while (!pending.empty()) {
+        std::unique_ptr<Node> node = std::move(pending.back());
+        pending.pop_back();
+        for (auto& child : node->children) pending.push_back(std::move(child));
+        node->children.clear(); // al salir del ciclo se destruye sin hijos
+    }
+}
+
 bool Node::isEpsilon() const {
     return symbol == EPSILON;
 }
@@ -15,12 +25,20 @@ bool Node::derivesEmpty() const {
 
 namespace {
 
-void collectLeaves(const Node* node, std::vector<const Node*>& out) {
-    if (node->terminal) {
-        if (!node->isEpsilon()) out.push_back(node);
-        return;
+// Recorrido en preorden con pila explícita (mismo orden que la recursión).
+void collectLeaves(const Node* root, std::vector<const Node*>& out) {
+    std::vector<const Node*> pending = {root};
+    while (!pending.empty()) {
+        const Node* node = pending.back();
+        pending.pop_back();
+        if (node->terminal) {
+            if (!node->isEpsilon()) out.push_back(node);
+            continue;
+        }
+        for (auto it = node->children.rbegin(); it != node->children.rend(); ++it) {
+            pending.push_back(it->get());
+        }
     }
-    for (const auto& c : node->children) collectLeaves(c.get(), out);
 }
 
 // En Mermaid las comillas, <, >, & y similares rompen la etiqueta,
@@ -56,7 +74,7 @@ public:
 
     std::string write(const Node* root) {
         out << "flowchart TD\n";
-        visit(root);
+        visitAll(root);
         out << "\n"
             << "    classDef nt fill:#e8eef9,stroke:#3b5b92,color:#14213d\n"
             << "    classDef tok fill:#fff4d6,stroke:#b7791f,color:#3d2c00\n"
@@ -91,7 +109,15 @@ private:
         return result;
     }
 
-    int visit(const Node* n) {
+    // Un nodo del diagrama cuyos hijos todavía se están escribiendo
+    struct Pending {
+        int id;
+        std::vector<const Node*> kids;
+        std::size_t next = 0;
+    };
+
+    // Escribe la línea del nodo y regresa sus hijos visibles.
+    Pending open(const Node* n) {
         const int id = nextId++;
         const Node* bottom = n;
         bool failed = n->failed;
@@ -109,13 +135,26 @@ private:
         }
 
         out << "    n" << id << shape(n, label) << ":::" << style(n, failed) << "\n";
+        return {id, visibleChildren(bottom)};
+    }
 
-        const std::vector<const Node*> kids = compact ? visibleChildren(bottom) : visibleChildren(n);
-        for (const Node* child : kids) {
-            const int childId = visit(child);
-            out << "    n" << id << " --> n" << childId << "\n";
+    // Preorden con pila explícita: cada arista se escribe al terminar el
+    // subárbol del hijo, igual que en la versión recursiva, pero sin que la
+    // profundidad del árbol dependa de la pila de llamadas.
+    void visitAll(const Node* root) {
+        std::vector<Pending> stack;
+        stack.push_back(open(root));
+        while (!stack.empty()) {
+            Pending& top = stack.back();
+            if (top.next == top.kids.size()) {
+                const int finished = top.id;
+                stack.pop_back();
+                if (!stack.empty()) out << "    n" << stack.back().id << " --> n" << finished << "\n";
+                continue;
+            }
+            const Node* child = top.kids[top.next++];
+            stack.push_back(open(child));
         }
-        return id;
     }
 
     static std::string shape(const Node* n, const std::string& symbolLabel) {
