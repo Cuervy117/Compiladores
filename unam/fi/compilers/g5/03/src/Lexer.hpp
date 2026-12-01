@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,9 +22,11 @@ private:
     int line = 1;        // Línea actual, se incrementa en advance() con cada '\n'
 
     Token readToken();   // Lee el token sin preocuparse por la línea
+    bool atEnd() const;
     char peek() const;   // Mira el carácter actual SIN avanzar
     char advance();      // Lee el carácter actual y AVANZA
-    void skipWhitespace();
+    std::optional<Token> skipWhitespace();
+    Token scanQuotedLiteral(char quote);
     Token scanOperator(); // Lee un operador de 1 o 2 caracteres
     char peekNext() const; //Ayuda para aceptar floats sin 0
 };

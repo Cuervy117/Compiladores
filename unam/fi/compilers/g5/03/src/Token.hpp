@@ -15,9 +15,12 @@ enum class TokenType {
 
 // Esta estructura guardará el tipo de token y su texto original (lexema)
 struct Token {
+    enum class Issue { None, NullCharacter, UnterminatedComment };
+
     TokenType type;
     std::string value;
     int line = 0; // Línea donde empieza el token (el parser la usa en los errores)
+    Issue issue = Issue::None;
 };
 
 // Traduce el tipo de token a la etiqueta de salida ("keyword", "identifier", ...).
