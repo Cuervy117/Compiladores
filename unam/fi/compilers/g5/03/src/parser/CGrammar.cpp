@@ -74,3 +74,7 @@ const Grammar& cGrammar() {
     static const Grammar grammar(GRAMMAR);
     return grammar;
 }
+
+NestingLimit cNestingLimit() {
+    return {{"Expr", "Stmt", "Unary"}, 256};
+}

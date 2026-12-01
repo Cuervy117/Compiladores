@@ -3,51 +3,77 @@
 
 #include <cctype> // isalpha(), isdigit(), isspace(), isalnum()
 
+namespace {
+
+Token nullCharacter(int line) {
+    return {TokenType::Unknown, std::string(1, '\0'), line, Token::Issue::NullCharacter};
+}
+
+// Las funciones de <cctype> solo aceptan valores de unsigned char (o EOF).
+// Un byte de UTF-8 como 'ñ' llega como char negativo, así que se convierte antes.
+bool isDigit(char c) {
+    return std::isdigit(static_cast<unsigned char>(c)) != 0;
+}
+
+bool isIdentifierStart(char c) {
+    return std::isalpha(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '$';
+}
+
+bool isIdentifierPart(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '$';
+}
+
+// Bytes de continuación de UTF-8: 10xxxxxx
+bool isContinuationByte(char c) {
+    return (static_cast<unsigned char>(c) & 0xC0) == 0x80;
+}
+
+}
+
 Lexer::Lexer(const std::string& sourceCode) : source(sourceCode) {}
 
+bool Lexer::atEnd() const {
+    return pos >= source.size();
+}
+
 char Lexer::peek() const {
-    if (pos >= source.length()) return '\0'; // '\0' = llegamos al final
-    return source[pos];
+    return atEnd() ? '\0' : source[pos];
 }
 
 char Lexer::advance() {
-    if (pos >= source.length()) return '\0';
+    if (atEnd()) return '\0';
     char c = source[pos++];
     if (c == '\n') ++line;
     return c;
 }
 
-void Lexer::skipWhitespace() {
+std::optional<Token> Lexer::skipWhitespace() {
     while (true) {
-        // Espacios en blanco
         while (std::isspace(static_cast<unsigned char>(peek()))) {
             advance();
         }
 
-        // Comentario de línea: // ... hasta el salto de línea
-        if (peek() == '/' && peekNext() == '/') {
-            while (peek() != '\n' && peek() != '\0') {
-                advance();
-            }
-            continue; // volvemos a revisar espacios y más comentarios
-        }
+        const char next = peekNext();
+        if (peek() != '/' || (next != '/' && next != '*')) return std::nullopt;
 
-        // Comentario de bloque: /* ... */
-        if (peek() == '/' && peekNext() == '*') {
-            advance(); // '/'
-            advance(); // '*'
-            while (peek() != '\0' && !(peek() == '*' && peekNext() == '/')) {
-                advance();
-            }
-            if (peek() != '\0') {
-                advance(); // '*'
-                advance(); // '/'
-            }
-            // Si llegamos a '\0', el comentario no se cerró: se ignora hasta el final
-            continue;
-        }
+        const bool block = next == '*';
+        const int commentLine = line;
+        advance();
+        advance();
 
-        break; // ni espacio ni comentario: terminamos
+        int nulLine = 0;
+        while (!atEnd() && (block ? !(peek() == '*' && peekNext() == '/') : peek() != '\n')) {
+            if (peek() == '\0' && nulLine == 0) nulLine = line;
+            advance();
+        }
+        if (block) {
+            if (atEnd()) {
+                return Token{TokenType::Unknown, "/*", commentLine, Token::Issue::UnterminatedComment};
+            }
+            advance();
+            advance();
+        }
+        if (nulLine != 0) return nullCharacter(nulLine);
     }
 }
 
@@ -59,23 +85,20 @@ char Lexer::peekNext() const {
 // Primero saltamos espacios para que la línea guardada sea la del token
 // y no la de un comentario o salto de línea anterior.
 Token Lexer::getNextToken() {
-    skipWhitespace();
+    if (const auto error = skipWhitespace()) return *error;
     const int startLine = line;
     Token token = readToken();
-    token.line = startLine;
+    if (token.line == 0) token.line = startLine;
     return token;
 }
 
 Token Lexer::readToken() {
-    skipWhitespace(); // Ignoramos los espacios en blanco
-    char c = peek();
-
-    // 0. comentarios
-    
-
     // 1. Fin de archivo
+    if (atEnd()) return {TokenType::EndOfFile, ""};
+    const char c = peek();
     if (c == '\0') {
-        return {TokenType::EndOfFile, ""};
+        advance();
+        return nullCharacter(line);
     }
 
     // 2. Puntuación: siempre un solo carácter, se consulta la tabla
@@ -88,62 +111,22 @@ Token Lexer::readToken() {
         return scanOperator();
     }
 
-    // 4. Constantes de texto (String literals como "This is an example")
-    if (c == '"') {
-        std::string str = "";
-        str += advance(); // Consumimos la primera comilla
-
-        while (peek() != '"' && peek() != '\0') {
-
-            if (peek() == '\\') { // casos "a\"b" 
-                str += advance();
-                if (peek() != '\0') {
-                    str += advance();
-                }
-            } else {
-                str += advance();
-            }
-        }
-
-        if (peek() == '"') {
-            str += advance(); // Consumimos la última comilla
-        }
-        return {TokenType::Constant, str};
-    } else if (c == '\'') { // Constantes de carácter como 'a'
-        std::string str = "";
-        str += advance(); // Consumimos la primera comilla simple
-
-        while (peek() != '\'' && peek() != '\0') {
-
-            if (peek() == '\\') { // casos 'a\'b' 
-                str += advance();
-                if (peek() != '\0') {
-                    str += advance();
-                }
-            } else {
-                str += advance();
-            }
-        }
-
-        if (peek() == '\'') {
-            str += advance(); // Consumimos la última comilla simple
-        }
-        return {TokenType::Constant, str};
-    }
+    // 4. Literales de texto y carácter
+    if (c == '"' || c == '\'') return scanQuotedLiteral(c);
 
     // 5. Constantes numéricas (10, 0.23, 1e-5, 0.23f, ...)
-    if (std::isdigit(c) || (c == '.' && std::isdigit(peekNext()))) {
+    if (isDigit(c) || (c == '.' && isDigit(peekNext()))) {
         std::string num = "";
         bool isFloat = false;
 
-        while (std::isdigit(peek())) {
+        while (isDigit(peek())) {
             num += advance();
         }
 
         if (peek() == '.') { // Parte decimal
             isFloat = true;
             num += advance(); // Consumimos el punto
-            while (std::isdigit(peek())) {
+            while (isDigit(peek())) {
                 num += advance();
             }
         }
@@ -154,7 +137,7 @@ Token Lexer::readToken() {
             if (peek() == '+' || peek() == '-') { // Signo opcional
                 num += advance();
             }
-            while (std::isdigit(peek())) {
+            while (isDigit(peek())) {
                 num += advance();
             }
         }
@@ -168,12 +151,12 @@ Token Lexer::readToken() {
         return {TokenType::Constant, num};
     }
 
-    // 6. Palabras clave (Keywords) e Identificadores (Variables como $a)
-    if (std::isalpha(c) || c == '$') {
+    // 6. Palabras clave (Keywords) e Identificadores (Variables como $a o _total)
+    if (isIdentifierStart(c)) {
         std::string text = "";
 
-        // Seguimos leyendo mientras sean letras, números o el símbolo $
-        while (std::isalnum(peek()) || peek() == '$' || peek() == '_') {
+        // Seguimos leyendo mientras sean letras, números, '_' o el símbolo $
+        while (isIdentifierPart(peek())) {
             text += advance();
         }
 
@@ -185,8 +168,32 @@ Token Lexer::readToken() {
         return {TokenType::Identifier, text};
     }
 
-    // 7. Si llegamos aquí, es un carácter que no conocemos
-    return {TokenType::Unknown, std::string(1, advance())};
+    // 7. Si llegamos aquí, es un carácter que no conocemos. Si es un carácter
+    // de varios bytes en UTF-8 (ñ, á, €) se toma completo para que el mensaje
+    // de error lo muestre bien y no medio carácter.
+    std::string unknown(1, advance());
+    if (static_cast<unsigned char>(unknown[0]) >= 0xC0) {
+        while (!atEnd() && isContinuationByte(peek())) unknown += advance();
+    }
+    return {TokenType::Unknown, unknown};
+}
+
+Token Lexer::scanQuotedLiteral(char quote) {
+    std::string literal(1, advance());
+    int nulLine = 0;
+    const auto append = [&]() {
+        if (peek() == '\0' && nulLine == 0) nulLine = line;
+        literal += advance();
+    };
+
+    while (!atEnd() && peek() != quote) {
+        const bool escaped = peek() == '\\';
+        append();
+        if (escaped && !atEnd()) append();
+    }
+    if (!atEnd()) append();
+    if (nulLine != 0) return nullCharacter(nulLine);
+    return {TokenType::Constant, literal};
 }
 
 // Lee una racha de caracteres de operador

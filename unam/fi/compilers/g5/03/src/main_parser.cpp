@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     const std::vector<Token> tokens = scan(source);
     if (opt.tokens) printTokens(tokens);
 
-    const Parser parser(*grammar);
+    const Parser parser(*grammar, cNestingLimit());
     const ParseResult result = parser.parse(tokens, opt.trace);
     if (opt.trace) printTrace(result.trace);
 

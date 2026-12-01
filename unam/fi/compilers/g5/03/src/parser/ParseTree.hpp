@@ -15,9 +15,17 @@ struct Node {
     int line = 0;
     bool done = false;    // Terminal emparejado / no terminal expandido
     bool failed = false;  // Aquí se detuvo el parser por un error
+    int nesting = 0;      // Cuántos Expr/Stmt/Unary lo contienen (el parser lo limita)
     std::vector<std::unique_ptr<Node>> children;
 
     Node(std::string sym, bool isTerminal) : symbol(std::move(sym)), terminal(isTerminal) {}
+
+    // Las listas (ItemList, BlockItems) son recursivas por la derecha, así que el
+    // árbol es tan profundo como largo es el programa. El destructor libera los
+    // nodos con una pila explícita para no desbordar la pila de llamadas.
+    ~Node();
+    Node(const Node&) = delete;
+    Node& operator=(const Node&) = delete;
 
     bool isEpsilon() const;
     const Node* child(std::size_t i) const { return children.at(i).get(); }

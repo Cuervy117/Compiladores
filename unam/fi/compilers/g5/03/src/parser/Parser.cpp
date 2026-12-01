@@ -27,7 +27,17 @@ std::string describe(const Token& t) {
 // Errores que en realidad vienen del lexer
 bool lexicalError(const Token& t, std::string& message) {
     if (t.type == TokenType::Unknown) {
-        message = "lexical error, unrecognized character '" + t.value + "'";
+        switch (t.issue) {
+        case Token::Issue::NullCharacter:
+            message = "lexical error, NUL byte in source";
+            break;
+        case Token::Issue::UnterminatedComment:
+            message = "lexical error, unterminated block comment";
+            break;
+        case Token::Issue::None:
+            message = "lexical error, unrecognized character '" + t.value + "'";
+            break;
+        }
         return true;
     }
     if (t.type == TokenType::Constant && constantTerminal(t.value) == NO_TERMINAL) {
@@ -37,21 +47,24 @@ bool lexicalError(const Token& t, std::string& message) {
     return false;
 }
 
-std::string stackText(const std::vector<Node*>& stack) {
-    std::string out;
-    for (const Node* n : stack) {
+std::string stackText(const std::vector<Node*>& stack, std::size_t limit) {
+    const std::size_t from = limit != 0 && stack.size() > limit ? stack.size() - limit : 0;
+    std::string out = from > 0 ? "..." : "";
+    for (std::size_t i = from; i < stack.size(); ++i) {
         if (!out.empty()) out += ' ';
-        out += n->symbol;
+        out += stack[i]->symbol;
     }
     return out;
 }
 
-std::string inputText(const std::vector<Token>& input, std::size_t from) {
+std::string inputText(const std::vector<Token>& input, std::size_t from, std::size_t limit) {
+    const std::size_t end = limit != 0 && input.size() - from > limit ? from + limit : input.size();
     std::string out;
-    for (std::size_t i = from; i < input.size(); ++i) {
+    for (std::size_t i = from; i < end; ++i) {
         if (!out.empty()) out += ' ';
         out += terminalFor(input[i]);
     }
+    if (end < input.size()) out += " ...";
     return out;
 }
 
@@ -69,7 +82,7 @@ std::string terminalFor(const Token& token) {
     }
 }
 
-ParseResult Parser::parse(const std::vector<Token>& tokens, bool withTrace) const {
+ParseResult Parser::parse(const std::vector<Token>& tokens, bool withTrace, TraceLimits limits) const {
     ParseResult result;
 
     std::vector<Token> input(tokens);
@@ -82,12 +95,13 @@ ParseResult Parser::parse(const std::vector<Token>& tokens, bool withTrace) cons
     Node bottom(END_MARK, true);
     std::vector<Node*> stack = {&bottom, result.tree.get()};
     std::size_t pos = 0;
+    TraceStep* row = nullptr;
 
     auto fail = [&](Node* at, int line, const std::string& message) {
         at->failed = true;
         result.errorLine = line;
         result.errorMessage = message;
-        if (withTrace) result.trace.back().action = "ERROR";
+        if (row) row->action = "ERROR";
     };
 
     auto unexpectedIn = [&](const std::string& nonterminal, const Token& look) {
@@ -112,13 +126,21 @@ ParseResult Parser::parse(const std::vector<Token>& tokens, bool withTrace) cons
         const Token& look = input[pos];
         const std::string a = terminalFor(look);
 
-        if (withTrace) result.trace.push_back({stackText(stack), inputText(input, pos), ""});
+        row = nullptr;
+        if (withTrace && !result.traceTruncated) {
+            if (limits.rows != 0 && result.trace.size() == limits.rows) {
+                result.traceTruncated = true;
+            } else {
+                result.trace.push_back({stackText(stack, limits.symbols), inputText(input, pos, limits.symbols), ""});
+                row = &result.trace.back();
+            }
+        }
 
         std::string lexMessage;
         if (top->terminal) {
             if (top->symbol == a) {
                 if (a == END_MARK) {
-                    if (withTrace) result.trace.back().action = "accept";
+                    if (row) row->action = "accept";
                     result.ok = true;
                     return result;
                 }
@@ -127,7 +149,7 @@ ParseResult Parser::parse(const std::vector<Token>& tokens, bool withTrace) cons
                 top->done = true;
                 stack.pop_back();
                 ++pos;
-                if (withTrace) result.trace.back().action = "match " + a;
+                if (row) row->action = "match " + a;
                 continue;
             }
 
@@ -135,6 +157,7 @@ ParseResult Parser::parse(const std::vector<Token>& tokens, bool withTrace) cons
             // anterior, que es donde debió estar (igual que gcc).
             const int line = pos > 0 ? input[pos - 1].line : look.line;
             if (lexicalError(look, lexMessage)) {
+                result.lexicalError = true;
                 fail(top, look.line, lexMessage);
             } else if (top == &bottom && defaultedPos == pos) {
                 fail(top, look.line, unexpectedIn(defaulted, look));
@@ -159,6 +182,7 @@ ParseResult Parser::parse(const std::vector<Token>& tokens, bool withTrace) cons
 
         if (p == nullptr) {
             if (lexicalError(look, lexMessage)) {
+                result.lexicalError = true;
                 fail(top, look.line, lexMessage);
                 return result;
             }
@@ -171,8 +195,8 @@ ParseResult Parser::parse(const std::vector<Token>& tokens, bool withTrace) cons
         stack.pop_back();
         top->done = true;
         top->line = look.line;
-        if (withTrace) {
-            result.trace.back().action = productionText(*p) + (byDefault ? "  (default)" : "");
+        if (row) {
+            row->action = productionText(*p) + (byDefault ? "  (default)" : "");
         }
 
         if (p->rhs.empty()) {
@@ -183,7 +207,15 @@ ParseResult Parser::parse(const std::vector<Token>& tokens, bool withTrace) cons
             continue;
         }
         for (const std::string& symbol : p->rhs) {
-            top->children.push_back(std::make_unique<Node>(symbol, !grammar.isNonterminal(symbol)));
+            auto child = std::make_unique<Node>(symbol, !grammar.isNonterminal(symbol));
+            child->nesting = top->nesting + static_cast<int>(nesting.symbols.count(symbol));
+            if (nesting.max != 0 && child->nesting > nesting.max) {
+                fail(top, look.line, "the program is nested too deeply (more than " +
+                                         std::to_string(nesting.max) +
+                                         " levels of parentheses, operators or statements)");
+                return result;
+            }
+            top->children.push_back(std::move(child));
         }
         for (auto it = top->children.rbegin(); it != top->children.rend(); ++it) {
             stack.push_back(it->get());
