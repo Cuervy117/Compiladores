@@ -1,6 +1,5 @@
 #include "Analysis.hpp"
 
-#include <algorithm>
 #include <map>
 #include <set>
 #include <sstream>
@@ -11,12 +10,7 @@
 #include "../parser/Parser.hpp"
 #include "../semantic/Semantic.hpp"
 
-namespace {
-
-// Más pasos que esto no se ven bien en la página y el JSON crece mucho
-const std::size_t MAX_TRACE = 3000;
-
-std::string quote(const std::string& s) {
+std::string jsonQuote(const std::string& s) {
     std::string out = "\"";
     for (unsigned char c : s) {
         switch (c) {
@@ -39,9 +33,13 @@ std::string quote(const std::string& s) {
     return out + "\"";
 }
 
+namespace {
+
+constexpr TraceLimits WEB_TRACE_LIMITS{3000, 24};
+
 std::string stringList(const std::vector<std::string>& items) {
     std::string out = "[";
-    for (std::size_t i = 0; i < items.size(); ++i) out += (i ? "," : "") + quote(items[i]);
+    for (std::size_t i = 0; i < items.size(); ++i) out += (i ? "," : "") + jsonQuote(items[i]);
     return out + "]";
 }
 
@@ -49,7 +47,7 @@ std::string diagnostics(const std::vector<Diagnostic>& list) {
     std::string out = "[";
     for (std::size_t i = 0; i < list.size(); ++i) {
         out += (i ? "," : "");
-        out += "{\"line\":" + std::to_string(list[i].line) + ",\"message\":" + quote(list[i].message) + "}";
+        out += "{\"line\":" + std::to_string(list[i].line) + ",\"message\":" + jsonQuote(list[i].message) + "}";
     }
     return out + "]";
 }
@@ -60,9 +58,18 @@ std::string categoryOf(const Token& t) {
 
 } 
 
+Analysis::Analysis(const std::string& source, bool withTrace)
+    : tokens(scan(source.compare(0, 3, "\xEF\xBB\xBF") == 0 ? source.substr(3) : source)),
+      parse(Parser(cGrammar(), cNestingLimit()).parse(tokens, withTrace, WEB_TRACE_LIMITS)),
+      verified(parse.ok && semantic.check(parse.tree.get())) {}
+
 std::string analyzeToJson(const std::string& source) {
+    return analysisToJson(Analysis(source, true));
+}
+
+std::string analysisToJson(const Analysis& analysis) {
     std::ostringstream json;
-    const std::vector<Token> tokens = scan(source);
+    const auto& tokens = analysis.tokens;
 
     // Tokens y conteo por categoría (igual que la tabla del lexer)
     std::map<std::string, int> counts = {
@@ -72,25 +79,24 @@ std::string analyzeToJson(const std::string& source) {
         const Token& t = tokens[i];
         const std::string category = categoryOf(t);
         ++counts[category];
-        json << (i ? "," : "") << "{\"n\":" << i + 1 << ",\"lexeme\":" << quote(t.value)
-             << ",\"category\":" << quote(category) << ",\"line\":" << t.line
-             << ",\"terminal\":" << quote(terminalFor(t)) << "}";
+        json << (i ? "," : "") << "{\"n\":" << i + 1 << ",\"lexeme\":" << jsonQuote(t.value)
+             << ",\"category\":" << jsonQuote(category) << ",\"line\":" << t.line
+             << ",\"terminal\":" << jsonQuote(terminalFor(t)) << "}";
     }
     json << "],\"total\":" << tokens.size() << ",\"counts\":{";
     const char* order[] = {"keyword", "identifier", "operator", "constant", "punctuation", "unknown"};
-    for (int i = 0; i < 6; ++i) json << (i ? "," : "") << quote(order[i]) << ":" << counts[order[i]];
+    for (int i = 0; i < 6; ++i) json << (i ? "," : "") << jsonQuote(order[i]) << ":" << counts[order[i]];
     json << "}";
 
     // Parser
-    const Parser parser(cGrammar());
-    const ParseResult result = parser.parse(tokens, true);
+    const ParseResult& result = analysis.parse;
     json << ",\"parse\":{\"ok\":" << (result.ok ? "true" : "false")
-         << ",\"line\":" << result.errorLine << ",\"message\":" << quote(result.errorMessage) << "}";
+         << ",\"line\":" << result.errorLine << ",\"message\":" << jsonQuote(result.errorMessage) << "}";
 
     // SDT (solo si el árbol está completo)
-    Semantic sdt;
+    const Semantic& sdt = analysis.semantic;
     const bool evaluated = result.ok;
-    const bool verified = evaluated && sdt.check(result.tree.get());
+    const bool verified = analysis.verified;
     json << ",\"sdt\":{\"evaluated\":" << (evaluated ? "true" : "false")
          << ",\"ok\":" << (verified ? "true" : "false")
          << ",\"errors\":" << diagnostics(sdt.errors())
@@ -100,9 +106,9 @@ std::string analyzeToJson(const std::string& source) {
     const std::vector<SymbolRecord>& log = sdt.symbolLog();
     for (std::size_t i = 0; i < log.size(); ++i) {
         const SymbolRecord& s = log[i];
-        json << (i ? "," : "") << "{\"name\":" << quote(s.name) << ",\"kind\":" << quote(s.kind)
-             << ",\"type\":" << quote(s.type) << ",\"params\":" << quote(s.params)
-             << ",\"line\":" << s.line << ",\"scope\":" << quote(s.scope) << ",\"depth\":" << s.depth << "}";
+        json << (i ? "," : "") << "{\"name\":" << jsonQuote(s.name) << ",\"kind\":" << jsonQuote(s.kind)
+             << ",\"type\":" << jsonQuote(s.type) << ",\"params\":" << jsonQuote(s.params)
+             << ",\"line\":" << s.line << ",\"scope\":" << jsonQuote(s.scope) << ",\"depth\":" << s.depth << "}";
     }
     json << "]";
 
@@ -112,16 +118,15 @@ std::string analyzeToJson(const std::string& source) {
     summary.push_back(verified ? "SDT Verified!" : "SDT error...");
     json << ",\"summary\":" << stringList(summary);
 
-    json << ",\"tree\":{\"full\":" << quote(toMermaid(result.tree.get(), false))
-         << ",\"compact\":" << quote(toMermaid(result.tree.get(), true)) << "}";
+    json << ",\"tree\":{\"full\":" << jsonQuote(toMermaid(result.tree.get(), false))
+         << ",\"compact\":" << jsonQuote(toMermaid(result.tree.get(), true)) << "}";
 
     json << ",\"trace\":[";
-    const std::size_t steps = std::min(result.trace.size(), MAX_TRACE);
-    for (std::size_t i = 0; i < steps; ++i) {
+    for (std::size_t i = 0; i < result.trace.size(); ++i) {
         const TraceStep& s = result.trace[i];
-        json << (i ? "," : "") << "[" << quote(s.stack) << "," << quote(s.input) << "," << quote(s.action) << "]";
+        json << (i ? "," : "") << "[" << jsonQuote(s.stack) << "," << jsonQuote(s.input) << "," << jsonQuote(s.action) << "]";
     }
-    json << "],\"traceTruncated\":" << (result.trace.size() > MAX_TRACE ? "true" : "false") << "}";
+    json << "],\"traceTruncated\":" << (result.traceTruncated ? "true" : "false") << "}";
     return json.str();
 }
 
@@ -129,10 +134,10 @@ std::string grammarToJson() {
     const Grammar& g = cGrammar();
     std::ostringstream json;
 
-    json << "{\"start\":" << quote(g.start()) << ",\"productions\":[";
+    json << "{\"start\":" << jsonQuote(g.start()) << ",\"productions\":[";
     const std::vector<Production>& prods = g.productions();
     for (std::size_t i = 0; i < prods.size(); ++i) {
-        json << (i ? "," : "") << "{\"n\":" << prods[i].number << ",\"lhs\":" << quote(prods[i].lhs)
+        json << (i ? "," : "") << "{\"n\":" << prods[i].number << ",\"lhs\":" << jsonQuote(prods[i].lhs)
              << ",\"rhs\":" << stringList(prods[i].rhs) << "}";
     }
 
@@ -144,25 +149,25 @@ std::string grammarToJson() {
     for (std::size_t i = 0; i < g.nonterminals().size(); ++i) {
         const std::string& a = g.nonterminals()[i];
         const std::set<std::string>& f = g.first(a);
-        json << (i ? "," : "") << quote(a) << ":" << stringList(std::vector<std::string>(f.begin(), f.end()));
+        json << (i ? "," : "") << jsonQuote(a) << ":" << stringList(std::vector<std::string>(f.begin(), f.end()));
     }
     json << "},\"follow\":{";
     for (std::size_t i = 0; i < g.nonterminals().size(); ++i) {
         const std::string& a = g.nonterminals()[i];
         const std::set<std::string>& f = g.follow(a);
-        json << (i ? "," : "") << quote(a) << ":" << stringList(std::vector<std::string>(f.begin(), f.end()));
+        json << (i ? "," : "") << jsonQuote(a) << ":" << stringList(std::vector<std::string>(f.begin(), f.end()));
     }
 
     // Tabla como {A: {a: número de producción}}, solo celdas con entrada
     json << "},\"table\":{";
     for (std::size_t i = 0; i < g.nonterminals().size(); ++i) {
         const std::string& a = g.nonterminals()[i];
-        json << (i ? "," : "") << quote(a) << ":{";
+        json << (i ? "," : "") << jsonQuote(a) << ":{";
         bool first = true;
         for (const std::string& t : terminals) {
             const Production* p = g.predict(a, t);
             if (p == nullptr) continue;
-            json << (first ? "" : ",") << quote(t) << ":" << p->number;
+            json << (first ? "" : ",") << jsonQuote(t) << ":" << p->number;
             first = false;
         }
         json << "}";
@@ -171,7 +176,7 @@ std::string grammarToJson() {
     json << "},\"conflicts\":[";
     for (std::size_t i = 0; i < g.conflicts().size(); ++i) {
         const Conflict& c = g.conflicts()[i];
-        json << (i ? "," : "") << "{\"nonterminal\":" << quote(c.nonterminal) << ",\"terminal\":" << quote(c.terminal)
+        json << (i ? "," : "") << "{\"nonterminal\":" << jsonQuote(c.nonterminal) << ",\"terminal\":" << jsonQuote(c.terminal)
              << ",\"kept\":" << c.kept << ",\"dropped\":" << c.dropped << "}";
     }
     json << "]}";

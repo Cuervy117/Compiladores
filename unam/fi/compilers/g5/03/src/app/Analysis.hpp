@@ -1,6 +1,19 @@
 #pragma once
 
 #include <string>
+#include "../parser/Parser.hpp"
+#include "../semantic/Semantic.hpp"
+
+struct Analysis {
+    Analysis(const std::string& source, bool withTrace);
+    std::vector<Token> tokens;
+    ParseResult parse;
+    Semantic semantic;
+    bool verified;
+};
+
+std::string analysisToJson(const Analysis& analysis);
+std::string jsonQuote(const std::string& s);
 
 // Une las tres fases (lexer -> parser -> SDT) y regresa todo en JSON.
 // La página web llama a estas funciones desde WebAssembly y el CLI las

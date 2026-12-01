@@ -1,0 +1,2 @@
+interno=9
+externo=4

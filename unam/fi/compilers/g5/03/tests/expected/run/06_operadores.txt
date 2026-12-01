@@ -1,0 +1,7 @@
+2 -2 2
+0 1 1
+x=3
+avisa(0) | 0
+avisa(2) | 1
+avisa(4) avisa(5) | 1
+OK!

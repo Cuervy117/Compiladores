@@ -1,0 +1,4 @@
+impares=25
+do=3
+primero=8
+pares=10
