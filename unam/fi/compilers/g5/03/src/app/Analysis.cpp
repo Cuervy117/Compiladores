@@ -37,6 +37,10 @@ namespace {
 
 constexpr TraceLimits WEB_TRACE_LIMITS{3000, 24};
 
+std::string withoutBom(const std::string& source) {
+    return source.compare(0, 3, "\xEF\xBB\xBF") == 0 ? source.substr(3) : source;
+}
+
 std::string stringList(const std::vector<std::string>& items) {
     std::string out = "[";
     for (std::size_t i = 0; i < items.size(); ++i) out += (i ? "," : "") + jsonQuote(items[i]);
@@ -59,15 +63,20 @@ std::string categoryOf(const Token& t) {
 } 
 
 Analysis::Analysis(const std::string& source, bool withTrace)
-    : tokens(scan(source.compare(0, 3, "\xEF\xBB\xBF") == 0 ? source.substr(3) : source)),
+    : tokens(scan(withoutBom(source))),
       parse(Parser(cGrammar(), cNestingLimit()).parse(tokens, withTrace, WEB_TRACE_LIMITS)),
       verified(parse.ok && semantic.check(parse.tree.get())) {}
 
-std::string analyzeToJson(const std::string& source) {
-    return analysisToJson(Analysis(source, true));
+std::string analyzeToJson(const std::string& source, bool fullTree) {
+    return analysisToJson(Analysis(source, true), fullTree);
 }
 
-std::string analysisToJson(const Analysis& analysis) {
+std::string treeToMermaid(const std::string& source, bool compact) {
+    const ParseResult result = Parser(cGrammar(), cNestingLimit()).parse(scan(withoutBom(source)));
+    return toMermaid(result.tree.get(), compact);
+}
+
+std::string analysisToJson(const Analysis& analysis, bool fullTree) {
     std::ostringstream json;
     const auto& tokens = analysis.tokens;
 
@@ -118,7 +127,7 @@ std::string analysisToJson(const Analysis& analysis) {
     summary.push_back(verified ? "SDT Verified!" : "SDT error...");
     json << ",\"summary\":" << stringList(summary);
 
-    json << ",\"tree\":{\"full\":" << jsonQuote(toMermaid(result.tree.get(), false))
+    json << ",\"tree\":{\"full\":" << (fullTree ? jsonQuote(toMermaid(result.tree.get(), false)) : "null")
          << ",\"compact\":" << jsonQuote(toMermaid(result.tree.get(), true)) << "}";
 
     json << ",\"trace\":[";

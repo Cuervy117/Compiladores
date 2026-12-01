@@ -2,11 +2,13 @@
 
 #include <sstream>
 #include "../codegen/Emit.hpp"
+#include "../codegen/Optimize.hpp"
 #include "../vm/VM.hpp"
 
 namespace ct {
 
-RunResult runAnalyzed(const Analysis& analysis, std::ostream& output, bool executeProgram, bool showImage) {
+RunResult runAnalyzed(const Analysis& analysis, std::ostream& output, bool executeProgram, bool showImage,
+                      bool optimizeCode) {
     RunResult result;
     if (!analysis.parse.ok) {
         result.status = analysis.parse.lexicalError ? Status::Lexical : Status::Syntax;
@@ -29,11 +31,16 @@ RunResult runAnalyzed(const Analysis& analysis, std::ostream& output, bool execu
     Module module;
     Image image;
     Error error;
-    if (!emitProgram(analysis.parse.tree.get(), module, error)) result.status = Status::Codegen;
-    else if (!link(module, image, error)) result.status = Status::Link;
-    else {
-        if (showImage) result.image = dumpImage(image);
-        if (executeProgram && !execute(image, output, result.mainReturn, error)) result.status = Status::Runtime;
+    if (!emitProgram(analysis.parse.tree.get(), module, error)) {
+        result.status = Status::Codegen;
+    } else {
+        if (optimizeCode) optimize(module);
+        if (!link(module, image, error)) {
+            result.status = Status::Link;
+        } else {
+            if (showImage) result.image = dumpImage(image);
+            if (executeProgram && !execute(image, output, result.mainReturn, error)) result.status = Status::Runtime;
+        }
     }
     result.line = error.line;
     result.message = error.message;
@@ -57,11 +64,11 @@ std::string diagnostic(const RunResult& result) {
     return text + ": " + result.message;
 }
 
-std::string runToJson(const std::string& source) {
+std::string runToJson(const std::string& source, bool fullTree) {
     const Analysis analysis(source, true);
     std::ostringstream output;
     const RunResult result = runAnalyzed(analysis, output, true, true);
-    std::string json = analysisToJson(analysis);
+    std::string json = analysisToJson(analysis, fullTree);
     json.pop_back(); // Extend the analysis object consumed by the existing page.
     json += ",\"execution\":{\"status\":" + std::to_string(static_cast<int>(result.status));
     json += ",\"mainReturn\":" + (result.status == Status::Ok ? std::to_string(result.mainReturn) : "null");

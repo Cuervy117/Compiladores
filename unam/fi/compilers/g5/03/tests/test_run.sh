@@ -119,21 +119,41 @@ check_program() {
 }
 
 # Programas generados: el tamaño no debe agotar la pila (listas y cadenas de
-# operadores se recorren con ciclos) y el anidamiento tiene un límite claro.
+# operadores se recorren con ciclos) ni el tiempo (con un optimizador cuadrático
+# la suma constante de 40 000 términos rebasa el timeout), y el anidamiento tiene un límite.
 {
     echo 'int main() {'
     echo '    int a = 0;'
     for _ in $(seq 20000); do echo '    a = a + 1;'; done
-    printf '    printf("%%d\\n", a%s);\n' "$(printf ' + 1%.0s' $(seq 5000))"
+    printf '    printf("%%d\\n", a + (0%s));\n' "$(printf ' + 1%.0s' $(seq 40000))"
     echo '    return 0;'
     echo '}'
 } >"$tmp/long.c"
 capture "$run" "$tmp/long.c"
-[ "$status" -eq 0 ] && [ "$(cat "$tmp/stdout")" = 25000 ] || fail 'long program'
+[ "$status" -eq 0 ] && [ "$(cat "$tmp/stdout")" = 60000 ] || fail 'long program'
 ok 'long program'
 
 printf 'int main() {\nreturn %s1%s;\n}\n' "$(printf '(%.0s' $(seq 300))" "$(printf ')%.0s' $(seq 300))" >"$tmp/deep.c"
 check_error 'nesting limit' 1 '^syntax error at line 2: .*nested too deeply' "$tmp/deep.c"
+
+# El optimizador no cambia lo que imprime ningún ejemplo, y pliega constantes.
+for src in "$examples"/*.c; do
+    capture "$run" "$src"
+    cp "$tmp/stdout" "$tmp/optimized"
+    capture "$run" --no-opt "$src"
+    cmp -s "$tmp/stdout" "$tmp/optimized" || fail "--no-opt changed $(basename "$src")"
+done
+ok 'optimizer keeps outputs'
+
+printf 'int main() {\nint a = 2 * (3 + 4) - 1;\nwhile (1) { return a; }\n}\n' >"$tmp/fold.c"
+capture "$run" --image "$tmp/fold.c"
+grep -Eq '^ +0  PUSH 13 ' "$tmp/stdout" || fail 'constant folding'
+if grep -Eq 'JUMP_FALSE|MUL' "$tmp/stdout"; then fail 'constant folding left work for the VM'; fi
+ok 'constant folding'
+
+capture "$run" --image --no-opt "$tmp/fold.c"
+grep -q 'MUL' "$tmp/stdout" || fail '--no-opt'
+ok 'no-opt image'
 
 check_program 'underscore identifiers' \
     'int _doble(int _x) { return _x * 2; }

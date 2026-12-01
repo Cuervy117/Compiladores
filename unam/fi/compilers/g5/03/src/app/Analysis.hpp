@@ -12,7 +12,9 @@ struct Analysis {
     bool verified;
 };
 
-std::string analysisToJson(const Analysis& analysis);
+// fullTree = false deja "full": null; la página lo pide aparte con treeToMermaid
+// solo si el usuario desmarca el árbol compacto (es la parte más pesada del JSON).
+std::string analysisToJson(const Analysis& analysis, bool fullTree = true);
 std::string jsonQuote(const std::string& s);
 
 // Une las tres fases (lexer -> parser -> SDT) y regresa todo en JSON.
@@ -21,7 +23,10 @@ std::string jsonQuote(const std::string& s);
 
 // Tokens, conteos, resultado del parser y del SDT, tabla de símbolos,
 // parse tree en Mermaid (completo y compacto) y la traza del LL(1).
-std::string analyzeToJson(const std::string& source);
+std::string analyzeToJson(const std::string& source, bool fullTree = true);
+
+// Solo el parse tree en Mermaid (completo o compacto), sin SDT ni JSON.
+std::string treeToMermaid(const std::string& source, bool compact);
 
 // Producciones, FIRST, FOLLOW, tabla LL(1) y conflictos. No depende de la entrada.
 std::string grammarToJson();

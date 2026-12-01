@@ -19,8 +19,10 @@ struct RunResult {
     std::string image;
 };
 
-RunResult runAnalyzed(const Analysis& analysis, std::ostream& output, bool executeProgram, bool showImage);
+// optimizeCode runs the peephole pass (codegen/Optimize) between emission and linking.
+RunResult runAnalyzed(const Analysis& analysis, std::ostream& output, bool executeProgram, bool showImage,
+                      bool optimizeCode = true);
 std::string diagnostic(const RunResult& result);
-std::string runToJson(const std::string& source);
+std::string runToJson(const std::string& source, bool fullTree = true);
 
 } // namespace ct
