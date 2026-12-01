@@ -7,7 +7,7 @@ LEXER = lexer Token TokenTable
 FRONTEND = $(LEXER) parser/Grammar parser/CGrammar parser/ParseTree parser/Parser \
            semantic/SymbolTable semantic/Semantic app/Analysis
 VM = vm/Linker vm/Machine
-COMPILER = $(FRONTEND) codegen/Emit $(VM) app/Run
+COMPILER = $(FRONTEND) codegen/Emit codegen/Optimize $(VM) app/Run
 objects = $(addprefix build/obj/,$(addsuffix .o,$(1)))
 
 ifeq ($(OS),Windows_NT)
